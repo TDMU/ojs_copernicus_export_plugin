@@ -217,7 +217,7 @@ class CopernicusExportPlugin extends ImportExportPlugin
             $doc->appendChild($issueNode);
 
             return $doc->saveXML();
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             error_log("Copernicus Plugin: XML generation error: " . $e->getMessage());
             return false;
         }
@@ -340,8 +340,10 @@ class CopernicusExportPlugin extends ImportExportPlugin
                 $keywords = $this->createChildWithText($doc, $lang_version, 'keywords', '', true);
                 $keywordArray = $publication->getLocalizedData('keywords', $loc);
 
-                if ($keywordArray && is_array($keywordArray)) {
-                    foreach ($keywordArray as $keyword) {
+                $keywordValues = $this->normalizeKeywordValues($keywordArray);
+
+                if (!empty($keywordValues)) {
+                    foreach ($keywordValues as $keyword) {
                         $this->createChildWithText($doc, $keywords, 'keyword', $keyword, true);
                     }
                 } else {
@@ -420,14 +422,51 @@ class CopernicusExportPlugin extends ImportExportPlugin
     }
 
     /**
+     * Convert OJS keyword metadata to the flat list required by the ICI schema.
+     *
+     * Depending on the OJS version and keyword vocabulary configuration,
+     * localized keywords may contain nested arrays instead of plain strings.
+     */
+    private function normalizeKeywordValues($keywords)
+    {
+        $values = [];
+
+        if (!is_array($keywords)) {
+            $keywords = [$keywords];
+        }
+
+        array_walk_recursive($keywords, function ($keyword) use (&$values) {
+            if (is_scalar($keyword) || (is_object($keyword) && method_exists($keyword, '__toString'))) {
+                $keyword = trim((string)$keyword);
+                if ($keyword !== '') {
+                    $values[] = $keyword;
+                }
+            }
+        });
+
+        return $values;
+    }
+
+    /**
      * Helper method to create child element with text using DOMDocument
      */
     private function createChildWithText(&$doc, &$parent, $elementName, $text, $required = false)
     {
+        $text = $text ?? '';
+
         if ($text === '' && !$required) {
             return null;
         }
 
+        if (!is_scalar($text) && !(is_object($text) && method_exists($text, '__toString'))) {
+            throw new \UnexpectedValueException(sprintf(
+                'XML element "%s" requires scalar text; %s given',
+                $elementName,
+                is_object($text) ? get_class($text) : gettype($text)
+            ));
+        }
+
+        $text = (string)$text;
         $element = $doc->createElement($elementName);
         if ($text !== '') {
             $element->appendChild($doc->createTextNode($text));
